@@ -4,6 +4,10 @@ The format is based on and uses the types of changes according to [Keep a Change
 
 ## [Unreleased]
 
+### Fixed
+
+- `Get-AzDataTableLargeEntity` no longer returns other entities whose RowKey starts with the RowKey of a split entity it reassembles. When a filter matched only some rows of a split entity, the missing rows were fetched by a RowKey range starting at the entity's own RowKey, so reading `task1` also returned a complete `task10` or `task1-partner` from the same partition and downloaded all of their rows. Part rows are now fetched from the `{RowKey}-part` range and kept only when `OriginalEntityId` names the entity, and the root row is read by key only when the filter did not return it. Recovery also no longer downloads the root row a second time.
+
 ## [3.8.4] - 2027-01-01
 
 ### Changed

@@ -18,7 +18,11 @@ namespace PipeHow.AzBobbyTables.Core;
 /// "Data_Part1", ... A JSON manifest in the <see cref="SplitOverPropsKey"/> property
 /// records which chunk properties belong to which original property, in order:
 /// [{"OriginalHeader":"Data","SplitHeaders":["Data_Part0","Data_Part1"]}]. The
-/// manifest is read as either an array or a single object.
+/// manifest is read as either an array or a single object. A list of chunk names
+/// grows with the value, so when it would itself exceed <see cref="MaxPropertyChars"/>
+/// (values of roughly 66 million characters) each entry records only its chunk count,
+/// [{"OriginalHeader":"Data","SplitCount":2300}], and the names "Data_Part0" to
+/// "Data_Part2299" are implied.
 ///
 /// Cross-row splitting: when the entity is still over <see cref="MaxRowSize"/> after
 /// column splitting, its properties are distributed over multiple rows. The first row
@@ -309,6 +313,15 @@ public static class EntitySplitter
     /// </summary>
     private static string SerializeManifest(List<(string OriginalHeader, List<string> SplitHeaders)> manifest)
     {
+        var listed = WriteManifest(manifest, countOnly: false);
+
+        // The listed form is what every reader understands; fall back to counts only when
+        // the list itself would be rejected as an oversized property
+        return listed.Length <= MaxPropertyChars ? listed : WriteManifest(manifest, countOnly: true);
+    }
+
+    private static string WriteManifest(List<(string OriginalHeader, List<string> SplitHeaders)> manifest, bool countOnly)
+    {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
         {
@@ -317,13 +330,20 @@ public static class EntitySplitter
             {
                 writer.WriteStartObject();
                 writer.WriteString("OriginalHeader", originalHeader);
-                writer.WritePropertyName("SplitHeaders");
-                writer.WriteStartArray();
-                foreach (var header in splitHeaders)
+                if (countOnly)
                 {
-                    writer.WriteStringValue(header);
+                    writer.WriteNumber("SplitCount", splitHeaders.Count);
                 }
-                writer.WriteEndArray();
+                else
+                {
+                    writer.WritePropertyName("SplitHeaders");
+                    writer.WriteStartArray();
+                    foreach (var header in splitHeaders)
+                    {
+                        writer.WriteStringValue(header);
+                    }
+                    writer.WriteEndArray();
+                }
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();
@@ -652,23 +672,39 @@ public static class EntitySplitter
             foreach (var entry in entries)
             {
                 if (!entry.TryGetProperty("OriginalHeader", out var originalHeaderElement) ||
-                    originalHeaderElement.GetString() is not { Length: > 0 } originalHeader ||
-                    !entry.TryGetProperty("SplitHeaders", out var splitHeadersElement))
+                    originalHeaderElement.GetString() is not { Length: > 0 } originalHeader)
                 {
-                    throw new JsonException("Manifest entry is missing OriginalHeader or SplitHeaders.");
+                    throw new JsonException("Manifest entry is missing OriginalHeader.");
                 }
 
-                var splitHeaders = splitHeadersElement.ValueKind switch
+                List<string> splitHeaders;
+                if (entry.TryGetProperty("SplitHeaders", out var splitHeadersElement))
                 {
-                    JsonValueKind.Array => splitHeadersElement.EnumerateArray()
-                        .Select(h => h.GetString())
-                        .Where(h => h is { Length: > 0 })
-                        .Select(h => h!)
-                        .ToList(),
-                    // Single-element unwrapping tolerance, should not occur in practice.
-                    JsonValueKind.String when splitHeadersElement.GetString() is { Length: > 0 } single => new List<string> { single },
-                    _ => throw new JsonException("Manifest SplitHeaders is neither an array nor a string."),
-                };
+                    splitHeaders = splitHeadersElement.ValueKind switch
+                    {
+                        JsonValueKind.Array => splitHeadersElement.EnumerateArray()
+                            .Select(h => h.GetString())
+                            .Where(h => h is { Length: > 0 })
+                            .Select(h => h!)
+                            .ToList(),
+                        // Single-element unwrapping tolerance, should not occur in practice.
+                        JsonValueKind.String when splitHeadersElement.GetString() is { Length: > 0 } single => new List<string> { single },
+                        _ => throw new JsonException("Manifest SplitHeaders is neither an array nor a string."),
+                    };
+                }
+                else if (entry.TryGetProperty("SplitCount", out var splitCountElement) &&
+                    splitCountElement.TryGetInt32(out var splitCount) && splitCount > 0)
+                {
+                    splitHeaders = new List<string>(splitCount);
+                    for (var i = 0; i < splitCount; i++)
+                    {
+                        splitHeaders.Add($"{originalHeader}_Part{i}");
+                    }
+                }
+                else
+                {
+                    throw new JsonException("Manifest entry has neither SplitHeaders nor a positive SplitCount.");
+                }
 
                 // Concat(string[]) sizes the joined value up front; the IEnumerable overload and StringBuilder grow and copy
                 var chunks = new List<string>(splitHeaders.Count);

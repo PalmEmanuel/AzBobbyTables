@@ -116,6 +116,26 @@ Describe 'Large Entity Integration Tests' -Tag 'Integration' {
                 $read.D.Length | Should -Be $case.Length
             }
         }
+
+        It 'records only the chunk count when the list of chunk names would itself be too large' {
+            # The chunk-name list grows with the value; at the default limit it overflows a
+            # property at ~66M characters. A lowered limit reproduces that with a small value.
+            $alc = [System.Runtime.Loader.AssemblyLoadContext]::All | Where-Object { @($_.Assemblies | ForEach-Object { $_.GetName().Name }) -contains 'AzBobbyTables.Core' }
+            $splitter = (@($alc)[0].Assemblies | Where-Object { $_.GetName().Name -eq 'AzBobbyTables.Core' }).GetType('PipeHow.AzBobbyTables.Core.EntitySplitter')
+            $limit = $splitter.GetProperty('MaxPropertyChars')
+            $limit.SetValue($null, 200)
+            try {
+                $value = New-PatternString -Length 6000 -Seed 'CNT'
+                Add-AzDataTableLargeEntity -Context $Context -Entity @{ PartitionKey = 'countmanifest'; RowKey = 'one'; Data = $value } -Force
+                $raw = Get-AzDataTableEntity -Context $Context -Filter "PartitionKey eq 'countmanifest'"
+                $raw.SplitOverProps.Length | Should -BeLessOrEqual 200
+                ($raw.SplitOverProps | ConvertFrom-Json).SplitCount | Should -Be 30
+                $read = Get-AzDataTableLargeEntity -Context $Context -Filter "PartitionKey eq 'countmanifest'"
+                ($read.Data -ceq $value) | Should -BeTrue -Because 'a count-only manifest must rejoin every chunk in order'
+            } finally {
+                $limit.SetValue($null, 32256)
+            }
+        }
     }
 
     Context 'cross-row splitting' {
@@ -197,6 +217,19 @@ Describe 'Large Entity Integration Tests' -Tag 'Integration' {
             ($result.Data -ceq ($chunk0 + $chunk1)) | Should -BeTrue -Because 'object-form manifests must join in header order'
             $result.PSObject.Properties['Data_Part0'] | Should -BeNullOrEmpty
             $result.PSObject.Properties['SplitOverProps'] | Should -BeNullOrEmpty
+        }
+
+        It 'reads the count-only manifest form' {
+            $chunks = foreach ($i in 0..2) { New-PatternString -Length 30000 -Seed "SC$i" }
+            Add-AzDataTableEntity -Context $Context -Force -Entity @{
+                PartitionKey   = 'psformat'; RowKey = 'countsplit'
+                Data_Part0     = $chunks[0]; Data_Part1 = $chunks[1]; Data_Part2 = $chunks[2]
+                SplitOverProps = '[{"OriginalHeader":"Data","SplitCount":3}]'
+            }
+
+            $result = Get-AzDataTableLargeEntity -Context $Context -Filter "PartitionKey eq 'psformat' and RowKey eq 'countsplit'"
+            ($result.Data -ceq ($chunks -join '')) | Should -BeTrue -Because 'SplitCount implies Data_Part0 to Data_Part2 in order'
+            $result.PSObject.Properties['Data_Part2'] | Should -BeNullOrEmpty
         }
 
         It 'merges hand-built part rows in PartIndex order' {

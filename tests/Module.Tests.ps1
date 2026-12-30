@@ -39,8 +39,8 @@ Describe "$ModuleName" {
             $Count | Should -BeGreaterThan 0 -Because 'commands should exist'
         }
 
-        # This test will run on all commands except for New-AzDataTableContext
-        It 'has parameter Context for command <Command>' -TestCases ($CommandTestCases | Where-Object { $_.Command -notin ('New-AzDataTableContext','Get-AzDataTableSupportedEntityType') }) {
+        # This test will run on all commands except for New-AzDataTableContext and the commands that take no context
+        It 'has parameter Context for command <Command>' -TestCases ($CommandTestCases | Where-Object { $_.Command -notin ('New-AzDataTableContext','Get-AzDataTableSupportedEntityType','Get-AzDataTableStatistic') }) {
             Get-Command $Command | Should -HaveParameter 'Context'
         }
 
@@ -81,7 +81,7 @@ Describe "$ModuleName" {
         }
 
         It 'has support for ErrorAction in command <Command>' -TestCases (
-                $CommandTestCases | Where-Object { $_.Command -notin ('New-AzDataTableContext','Get-AzDataTableSupportedEntityType') }
+                $CommandTestCases | Where-Object { $_.Command -notin ('New-AzDataTableContext','Get-AzDataTableSupportedEntityType','Get-AzDataTableStatistic') }
             ) {
             $Context = New-AzDataTableContext -TableName $FakeTableName -ConnectionString $FakeConnectionString
             

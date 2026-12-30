@@ -89,10 +89,11 @@ public class AzDataTableService
         }
     }
 
-    private static TableClientOptions CreateSharedOptions(int maxRetries)
+    private static TableClientOptions CreateSharedOptions(int maxRetries, string? tableName)
     {
         var options = new TableClientOptions();
         options.Transport = SharedTransport;
+        if (TableStatistics.For(tableName) is { } counters) options.AddPolicy(new TableStatisticsPolicy(counters), HttpPipelinePosition.PerRetry);
 
         if (maxRetries > 0)
         {
@@ -255,11 +256,11 @@ public class AzDataTableService
         {
             var dataTableService = new AzDataTableService(cancellationToken);
 
-            TableServiceClient serviceClient = _serviceClients.GetOrAdd((connectionString, maxRetries), key => new(key.ConnectionString, CreateSharedOptions(key.MaxRetries)));
+            TableServiceClient serviceClient = _serviceClients.GetOrAdd((connectionString, maxRetries), key => new(key.ConnectionString, CreateSharedOptions(key.MaxRetries, null)));
 
             if (tableName is not null)
             {
-                TableClient client = _tableClients.GetOrAdd((connectionString, tableName, maxRetries), key => new(key.ConnectionString, key.TableName, CreateSharedOptions(key.MaxRetries)));
+                TableClient client = _tableClients.GetOrAdd((connectionString, tableName, maxRetries), key => new(key.ConnectionString, key.TableName, CreateSharedOptions(key.MaxRetries, key.TableName)));
 
                 if (createIfNotExists && !string.IsNullOrWhiteSpace(tableName))
                 {
@@ -287,11 +288,11 @@ public class AzDataTableService
 
             var sasCredential = new TableSharedKeyCredential(storageAccountName, storageAccountKey);
 
-            TableServiceClient serviceClient = new(tableEndpoint, sasCredential, CreateSharedOptions(maxRetries));
+            TableServiceClient serviceClient = new(tableEndpoint, sasCredential, CreateSharedOptions(maxRetries, null));
 
             if (tableName is not null)
             {
-                TableClient client = new(tableEndpoint, tableName, sasCredential, CreateSharedOptions(maxRetries));
+                TableClient client = new(tableEndpoint, tableName, sasCredential, CreateSharedOptions(maxRetries, tableName));
 
                 if (createIfNotExists && !string.IsNullOrWhiteSpace(tableName))
                 {
@@ -317,11 +318,11 @@ public class AzDataTableService
             var dataTableService = new AzDataTableService(cancellationToken);
             var tableEndpoint = new Uri($"https://{storageAccountName}.table.core.windows.net/{tableName}");
 
-            TableServiceClient serviceClient = new(tableEndpoint, new ExternalTokenCredential(token, DateTimeOffset.Now.Add(TimeSpan.FromHours(1))), CreateSharedOptions(maxRetries));
+            TableServiceClient serviceClient = new(tableEndpoint, new ExternalTokenCredential(token, DateTimeOffset.Now.Add(TimeSpan.FromHours(1))), CreateSharedOptions(maxRetries, null));
 
             if (tableName is not null)
             {
-                TableClient client = new(tableEndpoint, tableName, new ExternalTokenCredential(token, DateTimeOffset.Now.Add(TimeSpan.FromHours(1))), CreateSharedOptions(maxRetries));
+                TableClient client = new(tableEndpoint, tableName, new ExternalTokenCredential(token, DateTimeOffset.Now.Add(TimeSpan.FromHours(1))), CreateSharedOptions(maxRetries, tableName));
 
                 if (createIfNotExists && !string.IsNullOrWhiteSpace(tableName))
                 {
@@ -358,10 +359,10 @@ public class AzDataTableService
                 sasUrl = new Uri($"{urlParts.First().TrimEnd('/')}/{tableName}?{urlParts.Last()}");
             }
 
-            TableServiceClient serviceClient = new TableServiceClient(baseUrl, sasCredential, CreateSharedOptions(maxRetries));
+            TableServiceClient serviceClient = new TableServiceClient(baseUrl, sasCredential, CreateSharedOptions(maxRetries, null));
             if (tableName is not null)
             {
-                TableClient client = new(sasUrl, sasCredential, CreateSharedOptions(maxRetries));
+                TableClient client = new(sasUrl, sasCredential, CreateSharedOptions(maxRetries, tableName));
 
                 if (createIfNotExists && !string.IsNullOrWhiteSpace(tableName))
                 {
@@ -696,6 +697,7 @@ public class AzDataTableService
     private void SubmitTransaction(IList<TableTransactionAction> transactions)
     {
         ValidateTableClient();
+        using var deletesOnly = TableStatistics.DeletesOnlyScope(transactions);
 
         // Transactions only support up to 100 entities of the same partitionkey
         // Loop through transactions grouped by partitionkey
@@ -1369,6 +1371,7 @@ public class AzDataTableService
     /// </summary>
     private void SubmitTransactionSized(IList<TableTransactionAction> transactions)
     {
+        using var deletesOnly = TableStatistics.DeletesOnlyScope(transactions);
         foreach (var group in transactions.GroupBy(t => t.Entity.PartitionKey))
         {
             var batch = new List<TableTransactionAction>();

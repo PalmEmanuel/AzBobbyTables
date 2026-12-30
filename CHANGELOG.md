@@ -4,6 +4,10 @@ The format is based on and uses the types of changes according to [Keep a Change
 
 ## [Unreleased]
 
+### Added
+
+- `Get-AzDataTableStatistic` returns the requests, bytes sent and received, errors and throttled responses per table and HTTP method that the process has sent through the module. Transactions that only delete are counted as `BATCH-DELETE`, and deletes count no bytes sent. Counting is off unless the `AZBOBBYTABLES_STATISTICS` environment variable is `1` or `true` when the module loads.
+
 ## [3.8.3] - 2026-11-10
 
 ### Changed

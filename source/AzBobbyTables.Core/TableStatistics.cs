@@ -12,7 +12,7 @@ namespace PipeHow.AzBobbyTables.Core;
 /// <summary>
 /// One table's request counts for one HTTP method, as taken by <see cref="TableStatistics.Snapshot"/>.
 /// </summary>
-public sealed class TableStatistic(string table, string method, long requests, long bytesSent, long bytesReceived, long errors, long throttled)
+public sealed class TableStatistic(string table, string method, long requests, long bytesSent, long bytesReceived, long errors, long throttled, IReadOnlyDictionary<string, long> errorCodes)
 {
     public string Table { get; } = table;
     public string Method { get; } = method;
@@ -21,6 +21,8 @@ public sealed class TableStatistic(string table, string method, long requests, l
     public long BytesReceived { get; } = bytesReceived;
     public long Errors { get; } = errors;
     public long Throttled { get; } = throttled;
+    /// <summary>Errors by status code: the common codes on their own, the rest as 4xx or 5xx, and none for no response.</summary>
+    public IReadOnlyDictionary<string, long> ErrorCodes { get; } = errorCodes;
 }
 
 /// <summary>
@@ -39,8 +41,11 @@ public static class TableStatistics
     public const string AccountTable = "(account)";
 
     internal static readonly string[] Methods = ["GET", "POST", "PUT", "MERGE", "PATCH", "DELETE", "BATCH", "BATCH-DELETE", "OTHER"];
-    internal const int Fields = 5;
+    internal static readonly string[] ErrorCodes = ["400", "401", "403", "404", "408", "409", "412", "413", "429", "500", "502", "503", "504", "4xx", "5xx", "none"];
+    private const int Counts = 5;
+    internal static readonly int Fields = Counts + ErrorCodes.Length;
     private const int Delete = 5;
+    private const int Batch = 6;
     private const int BatchDelete = 7;
     private const string DeletesOnlyProperty = "AzBobbyTables.DeletesOnly";
 
@@ -62,7 +67,13 @@ public static class TableStatistics
             {
                 int i = m * Fields;
                 long Read(int field) => reset ? Interlocked.Exchange(ref counters[i + field], 0) : Interlocked.Read(ref counters[i + field]);
-                var stat = new TableStatistic(table.Key, Methods[m], Read(0), Read(1), Read(2), Read(3), Read(4));
+                var codes = new Dictionary<string, long>(StringComparer.Ordinal);
+                for (int c = 0; c < ErrorCodes.Length; c++)
+                {
+                    long count = Read(Counts + c);
+                    if (count != 0) codes[ErrorCodes[c]] = count;
+                }
+                var stat = new TableStatistic(table.Key, Methods[m], Read(0), Read(1), Read(2), Read(3), Read(4), codes);
                 if (stat.Requests != 0 || stat.Errors != 0) result.Add(stat);
             }
         }
@@ -109,14 +120,37 @@ public static class TableStatistics
 
         if (!message.HasResponse)
         {
-            Interlocked.Increment(ref counters[i + 3]);
+            RecordError(counters, i, null);
             return;
         }
 
         var response = message.Response;
         if (response.ContentStream is { CanSeek: true } body) Interlocked.Add(ref counters[i + 2], body.Length);
-        if (response.Status >= 400) Interlocked.Increment(ref counters[i + 3]);
-        if (response.Status is 429 or 503) Interlocked.Increment(ref counters[i + 4]);
+        if (response.Status >= 400) RecordError(counters, i, response.Status);
+    }
+
+    /// <summary>
+    /// Counts a transaction the service answered with 202 but rejected inside, with the failed operation's status, on
+    /// the BATCH or BATCH-DELETE request already counted for it.
+    /// </summary>
+    internal static void RecordTransactionFailure(string? table, IEnumerable<TableTransactionAction> actions, int status)
+    {
+        if (For(table) is not { } counters) return;
+        bool deletesOnly = true;
+        foreach (var action in actions)
+        {
+            if (action.ActionType != TableTransactionActionType.Delete) { deletesOnly = false; break; }
+        }
+        RecordError(counters, (deletesOnly ? BatchDelete : Batch) * Fields, status);
+    }
+
+    private static void RecordError(long[] counters, int i, int? status)
+    {
+        Interlocked.Increment(ref counters[i + 3]);
+        if (status is 429 or 503) Interlocked.Increment(ref counters[i + 4]);
+        int code = status is not ({ } s and > 0) ? ErrorCodes.Length - 1 : Array.IndexOf(ErrorCodes, s.ToString(CultureInfo.InvariantCulture));
+        if (code < 0) code = status < 500 ? ErrorCodes.Length - 3 : ErrorCodes.Length - 2;
+        Interlocked.Increment(ref counters[i + Counts + code]);
     }
 
     private static int MethodIndex(HttpMessage message)
@@ -127,7 +161,7 @@ public static class TableStatistics
         if (method == RequestMethod.Post)
         {
             if (!request.Headers.TryGetValue("Content-Type", out var type) || !type!.StartsWith("multipart/", StringComparison.OrdinalIgnoreCase)) return 1;
-            return message.TryGetProperty(DeletesOnlyProperty, out _) ? BatchDelete : 6;
+            return message.TryGetProperty(DeletesOnlyProperty, out _) ? BatchDelete : Batch;
         }
         if (method == RequestMethod.Put) return 2;
         if (method.Method == "MERGE") return 3;

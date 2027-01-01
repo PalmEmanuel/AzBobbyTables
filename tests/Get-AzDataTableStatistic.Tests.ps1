@@ -17,6 +17,13 @@ BeforeAll {
             $Missing = New-AzDataTableContext -ConnectionString $Connection -TableName ($TableName + 'missing')
             try { $null = Get-AzDataTableEntity -Context $Missing -ErrorAction Stop } catch { }
             $Stats = @(Get-AzDataTableStatistic -Reset)
+            $ConflictContext = New-AzDataTableContext -ConnectionString $Connection -TableName ($TableName + 'conflict')
+            New-AzDataTable -Context $ConflictContext
+            Add-AzDataTableEntity -Context $ConflictContext -Entity @{ PartitionKey = 'p'; RowKey = 'lock' }
+            $null = Get-AzDataTableStatistic -Reset
+            try { Add-AzDataTableEntity -Context $ConflictContext -Entity @{ PartitionKey = 'p'; RowKey = 'lock' } -ErrorAction Stop } catch { }
+            $Conflict = @(Get-AzDataTableStatistic -Reset | Where-Object { $_.Table -eq ($TableName + 'conflict') })
+            Remove-AzDataTable -Context $ConflictContext
             $AfterReset = @(Get-AzDataTableStatistic | Where-Object { $_.Table -eq $TableName })
             Remove-AzDataTable -Context $Context
             [pscustomobject]@{
@@ -25,6 +32,7 @@ BeforeAll {
                 Get        = $Stats | Where-Object { $_.Table -eq $TableName -and $_.Method -eq 'GET' }
                 Delete     = $Stats | Where-Object { $_.Table -eq $TableName -and $_.Method -eq 'BATCH-DELETE' }
                 Missing    = $Stats | Where-Object { $_.Table -eq ($TableName + 'missing') }
+                Conflict   = $Conflict
                 Total      = $Stats.Count
                 AfterReset = $AfterReset.Count
             } | ConvertTo-Json -Depth 4 -Compress
@@ -61,8 +69,16 @@ Describe 'Get-AzDataTableStatistic' {
             $Result.Get.BytesReceived | Should -BeGreaterThan 300
         }
 
-        It 'counts a failed request as an error' {
+        It 'counts a failed request as an error under its status code' {
             $Result.Missing.Errors | Should -BeGreaterOrEqual 1
+            $Result.Missing.ErrorCodes.'404' | Should -Be $Result.Missing.Errors
+        }
+
+        It 'counts a transaction rejected inside its 202 response as an error of that BATCH' {
+            $Batch = $Result.Conflict | Where-Object { $_.Method -eq 'BATCH' }
+            $Batch.Requests | Should -Be 1
+            $Batch.Errors | Should -Be 1
+            $Batch.ErrorCodes.'409' | Should -Be 1
         }
 
         It 'zeroes the counters with -Reset' {

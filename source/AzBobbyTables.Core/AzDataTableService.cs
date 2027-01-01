@@ -707,7 +707,16 @@ public class AzDataTableService
             var count = group.Count();
             for (int i = 0; i < count; i += MaxTransactionSize)
             {
-                TableClient!.SubmitTransaction(group.Skip(i).Take(MaxTransactionSize), CancellationToken);
+                var batch = group.Skip(i).Take(MaxTransactionSize).ToList();
+                try
+                {
+                    TableClient!.SubmitTransaction(batch, CancellationToken);
+                }
+                catch (TableTransactionFailedException e)
+                {
+                    TableStatistics.RecordTransactionFailure(TableClient!.Name, batch, e.Status);
+                    throw;
+                }
             }
         }
     }
@@ -1410,8 +1419,9 @@ public class AzDataTableService
         {
             TableClient!.SubmitTransaction(batch, CancellationToken);
         }
-        catch (TableTransactionFailedException)
+        catch (TableTransactionFailedException e)
         {
+            TableStatistics.RecordTransactionFailure(TableClient!.Name, batch, e.Status);
             foreach (var action in batch)
             {
                 ExecuteTransactionActionIndividually(action);

@@ -19,7 +19,7 @@ Get-AzDataTableStatistic [-Reset] [<CommonParameters>]
 
 ## DESCRIPTION
 
-The cmdlet returns, per table and HTTP method, the requests the module's table clients sent across all runspaces of the process: requests, bytes sent and received, errors and throttled responses. Transactions are counted under BATCH, or BATCH-DELETE when they only delete, and retries as separate requests. Deletes count no bytes sent, so bytes sent are what was written.
+The cmdlet returns, per table and HTTP method, the requests the module's table clients sent across all runspaces of the process: requests, bytes sent and received, errors with a count per status code (ErrorCodes), and throttled responses. A transaction the service rejects inside its 202 response counts as an error of that BATCH, with the failed operation's status. Transactions are counted under BATCH, or BATCH-DELETE when they only delete, and retries as separate requests. Deletes count no bytes sent, so bytes sent are what was written.
 
 Counting is off, and the cmdlet returns nothing, unless the `AZBOBBYTABLES_STATISTICS` environment variable is `1` or `true` when the module loads.
 

@@ -7,6 +7,8 @@ The format is based on and uses the types of changes according to [Keep a Change
 ### Changed
 
 - Query responses are read into pooled buffers and split properties are rejoined with a single copy, roughly halving the memory allocated when reading large tables. The pool keeps at most four buffers per size up to 4 MB, the largest page Azure Table storage returns, and larger responses are read without pooling.
+- Updated `Microsoft.VisualStudio.Threading` from 18.12.1 to 18.13.4.
+- Updated two GitHub Actions: `release-flow/keep-a-changelog-action` from 3.0.0 to 3.2.0 (#164) and `peter-evans/create-pull-request` from 8.1.2 to 8.1.5.
 
 ### Security
 

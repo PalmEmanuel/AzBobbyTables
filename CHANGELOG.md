@@ -4,6 +4,8 @@ The format is based on and uses the types of changes according to [Keep a Change
 
 ## [Unreleased]
 
+## [3.8.4] - 2027-01-01
+
 ### Changed
 
 - Query responses are read into pooled buffers and split properties are rejoined with a single copy, roughly halving the memory allocated when reading large tables. The pool keeps at most four buffers per size up to 4 MB, the largest page Azure Table storage returns, and larger responses are read without pooling.
@@ -183,7 +185,8 @@ Bumped Microsoft.VisualStudio.Threading from 17.14.15 to 18.7.23 (#132)
 
 ## 3.1.1 - 2023-05-03
 
-[unreleased]: https://github.com/PalmEmanuel/AzBobbyTables/compare/v3.8.3...HEAD
+[unreleased]: https://github.com/PalmEmanuel/AzBobbyTables/compare/v3.8.4...HEAD
+[3.8.4]: https://github.com/PalmEmanuel/AzBobbyTables/compare/v3.8.3...v3.8.4
 [3.8.3]: https://github.com/PalmEmanuel/AzBobbyTables/compare/v3.8.2...v3.8.3
 [3.8.2]: https://github.com/PalmEmanuel/AzBobbyTables/compare/v3.8.1...v3.8.2
 [3.8.1]: https://github.com/PalmEmanuel/AzBobbyTables/compare/v3.8.0...v3.8.1

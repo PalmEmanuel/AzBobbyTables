@@ -27,8 +27,7 @@ internal sealed class PooledResponseBufferPolicy : HttpPipelinePolicy
         ProcessNext(message, pipeline);
         if (message.HasResponse && message.Response.ContentStream is { } network)
         {
-            message.Response.ContentStream = IsSuccess(message) ? PooledBufferStream.ReadFrom(network) : CopyToMemory(network);
-            network.Dispose();
+            message.Response.ContentStream = ReadResponse(network, IsSuccess(message), message.CancellationToken);
         }
     }
 
@@ -52,6 +51,31 @@ internal sealed class PooledResponseBufferPolicy : HttpPipelinePolicy
     }
 
     private static bool IsSuccess(HttpMessage message) => message.Response.Status >= 200 && message.Response.Status < 300;
+
+    private static Stream ReadResponse(Stream source, bool success, CancellationToken cancellationToken)
+    {
+        using var registration = cancellationToken.Register(static state => ((Stream)state!).Dispose(), source);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var buffer = success ? PooledBufferStream.ReadFrom(source) : CopyToMemory(source);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                buffer.Dispose();
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            return buffer;
+        }
+        catch (Exception) when (cancellationToken.IsCancellationRequested)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            throw;
+        }
+        finally
+        {
+            source.Dispose();
+        }
+    }
 
     private static Stream CopyToMemory(Stream source)
     {

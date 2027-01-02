@@ -989,9 +989,10 @@ public class AzDataTableService
     /// present, and return the set with them added.
     /// </summary>
     /// <remarks>
-    /// Part rows are named <c>{RowKey}-part{n}</c>, so they are matched by a RowKey
-    /// range scoped to the entity's partition: an index seek, and no dependence on the
-    /// stored type of any marker property.
+    /// Part rows are named <c>{RowKey}-part{n}</c>, so they are matched by a
+    /// <c>{RowKey}-part</c> RowKey range scoped to the entity's partition (an index seek)
+    /// and kept only when their OriginalEntityId names the entity. The root row is read
+    /// by key when the caller's query did not return it.
     /// </remarks>
     /// <param name="rows">The rows returned by the caller's query.</param>
     /// <param name="properties">The property projection the caller asked for, if any.</param>
@@ -1012,11 +1013,24 @@ public class AzDataTableService
 
             foreach (var entityId in partitionGroup.Select(g => g.EntityId).Distinct(StringComparer.Ordinal))
             {
-                var filter = $"{partitionClause} and {BuildRowKeyPrefixClause(entityId)}";
-
-                foreach (var row in TableClient!.Query<TableEntity>(filter, null, properties, CancellationToken))
+                if (!seen.Contains((partitionGroup.Key, entityId)))
                 {
-                    if (seen.Add((row.PartitionKey, row.RowKey)))
+                    var rootFilter = $"{partitionClause} and RowKey eq '{EscapeODataValue(entityId)}'";
+                    foreach (var row in TableClient!.Query<TableEntity>(rootFilter, null, properties, CancellationToken))
+                    {
+                        if (seen.Add((row.PartitionKey, row.RowKey)))
+                        {
+                            rows.Add(row);
+                        }
+                    }
+                }
+
+                // The range also holds entities whose own RowKey starts with "{entityId}-part"
+                var partsFilter = $"{partitionClause} and {BuildRowKeyPrefixClause($"{entityId}-part")}";
+                foreach (var row in TableClient!.Query<TableEntity>(partsFilter, null, properties, CancellationToken))
+                {
+                    if (row.TryGetValue(EntitySplitter.OriginalEntityIdKey, out var id) && id?.ToString() == entityId &&
+                        seen.Add((row.PartitionKey, row.RowKey)))
                     {
                         rows.Add(row);
                     }

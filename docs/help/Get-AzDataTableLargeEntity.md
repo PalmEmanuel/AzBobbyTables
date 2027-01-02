@@ -36,7 +36,7 @@ If both a plain row and leftover part rows exist for the same RowKey, the plain 
 
 If a property appears on more than one row of a split entity, the value on the first row (the row whose RowKey is the entity's own) is returned. This happens when a split-unaware update such as `Update-AzDataTableEntity` merges a property onto that row while an older copy remains on a part row.
 
-Since split entities span multiple rows, First, Skip, Sort and Count operate on rows before reassembly. If a filter matches only some rows of a split entity, the cmdlet fetches the missing rows before reassembly. A Property selection that excludes the split markers (OriginalEntityId, PartIndex, SplitOverProps, PartCount and the chunk properties) prevents reassembly.
+Since split entities span multiple rows, First, Skip, Sort and Count operate on rows before reassembly. If a filter matches only some rows of a split entity, the cmdlet fetches the missing rows before reassembly. Only the rows of that entity are fetched, so other entities whose RowKey starts with the same text are not returned. A Property selection that excludes the split markers (OriginalEntityId, PartIndex, SplitOverProps, PartCount and the chunk properties) prevents reassembly.
 
 When none of the parameters First, Skip or Sort are specified, entities are streamed to the pipeline as they are read instead of being collected first.
 

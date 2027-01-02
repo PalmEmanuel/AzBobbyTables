@@ -254,6 +254,25 @@ Describe 'Large Entity Integration Tests' -Tag 'Integration' {
             $result[0].Other | Should -Be 'kept'
         }
 
+        It 'reassembles only the requested entity when other RowKeys share its prefix (<Path> read)' -ForEach @(
+            @{ Path = 'streamed'; Read = @{} }
+            @{ Path = 'sorted'; Read = @{ Sort = 'RowKey' } }
+        ) {
+            Add-AzDataTableEntity -Context $Context -Force -Entity @(
+                @{ PartitionKey = 'psformat'; RowKey = 'pre'; OriginalEntityId = 'pre'; PartIndex = 0; PartCount = 2; A = 'root' }
+                @{ PartitionKey = 'psformat'; RowKey = 'pre-part1'; OriginalEntityId = 'pre'; PartIndex = 1; PartCount = 2; B = 'part' }
+                @{ PartitionKey = 'psformat'; RowKey = 'pre0'; OriginalEntityId = 'pre0'; PartIndex = 0; PartCount = 2; A = 'other' }
+                @{ PartitionKey = 'psformat'; RowKey = 'pre0-part1'; OriginalEntityId = 'pre0'; PartIndex = 1; PartCount = 2; B = 'other' }
+                @{ PartitionKey = 'psformat'; RowKey = 'pre-partner'; A = 'plain' }
+            )
+
+            $result = @(Get-AzDataTableLargeEntity -Context $Context -Filter "PartitionKey eq 'psformat' and RowKey eq 'pre'" @Read)
+            $result.Count | Should -Be 1
+            $result[0].RowKey | Should -Be 'pre'
+            $result[0].A | Should -Be 'root'
+            $result[0].B | Should -Be 'part'
+        }
+
         It 'prefers a plain row over leftover part rows with the same identity' {
             Add-AzDataTableEntity -Context $Context -Force -Entity @(
                 @{ PartitionKey = 'psformat'; RowKey = 'stale'; Current = 'fresh' }

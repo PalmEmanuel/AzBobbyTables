@@ -4,6 +4,10 @@ The format is based on and uses the types of changes according to [Keep a Change
 
 ## [Unreleased]
 
+### Fixed
+
+- `Add-AzDataTableLargeEntity` and `Update-AzDataTableLargeEntity` no longer fail with `PropertyValueTooLarge` on a string of more than roughly 66 million characters. The `SplitOverProps` manifest listed every chunk property by name, so it outgrew the 64 KiB property limit itself. When that list would be too large, each manifest entry now records only its chunk count (`{"OriginalHeader":"Data","SplitCount":2300}`) and the chunk names are implied. Smaller values keep the listed form, so existing readers are unaffected, and `Get-AzDataTableLargeEntity` reads both forms.
+
 ## [3.8.4] - 2027-01-01
 
 ### Changed
